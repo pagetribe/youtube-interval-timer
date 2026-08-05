@@ -14,7 +14,7 @@ const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ videoId, onPlayerReady, o
   const playerRef = useRef<YT.Player | null>(null);
 
   useEffect(() => {
-    const setupPlayer = () => {
+const setupPlayer = () => {
       if (playerRef.current) {
         playerRef.current.destroy();
       }
@@ -27,13 +27,30 @@ const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ videoId, onPlayerReady, o
             rel: 0,
             modestbranding: 1, // Helps minimize YouTube branding and overlays
             mute: 1, // Mutes the video by default
-            cc_load_policy: 0,
+            cc_load_policy: 3, // Force-disable hint (can use 3 or 0)
           },
           events: {
             onReady: (event) => {
+              // Attempt to programmatically unload captions on start
+              try {
+                event.target.unloadModule("captions");
+                event.target.unloadModule("cc");
+              } catch (e) {
+                // Ignore if the module isn't active yet
+              }
               onPlayerReady(event.target);
             },
             onStateChange: (event) => {
+              // If the state changes to PLAYING (value 1), turn off captions
+              const isPlaying = event.data === (window.YT.PlayerState?.PLAYING ?? 1);
+              if (isPlaying) {
+                try {
+                  event.target.unloadModule("captions");
+                  event.target.unloadModule("cc");
+                } catch (e) {
+                  // Ignore if the module can't be unloaded
+                }
+              }
               onStateChange(event.data);
             },
           },
