@@ -27,6 +27,7 @@ const YouTubePlayer: React.FC<YouTubePlayerProps> = ({ videoId, onPlayerReady, o
             rel: 0,
             modestbranding: 1, // Helps minimize YouTube branding and overlays
             mute: 1, // Mutes the video by default
+            cc_load_policy: 0,
           },
           events: {
             onReady: (event) => {
