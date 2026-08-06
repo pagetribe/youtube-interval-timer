@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
         react(),
         VitePWA({
           registerType: 'autoUpdate',
-          includeAssets: ['favicon.ico', 'apple-touch-icon.png'],
+          includeAssets: ['favicon.ico'],
           manifest: {
             name: 'YouTube Interval Timer',
             short_name: 'YT Timer',
