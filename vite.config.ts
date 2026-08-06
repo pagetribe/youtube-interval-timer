@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
         react(),
         VitePWA({
           registerType: 'autoUpdate',
-          includeAssets: ['favicon.ico'],
+          includeAssets: ['favicon.ico', 'icon.svg'],
           manifest: {
             name: 'YouTube Interval Timer',
             short_name: 'YT Timer',
@@ -26,14 +26,9 @@ export default defineConfig(({ mode }) => {
             start_url: '.',
             icons: [
               {
-                src: 'pwa-192x192.png',
-                sizes: '192x192',
-                type: 'image/png'
-              },
-              {
-                src: 'pwa-512x512.png',
+                src: 'icon.svg',
                 sizes: '512x512',
-                type: 'image/png'
+                type: 'image/svg+xml'
               }
             ]
           }
