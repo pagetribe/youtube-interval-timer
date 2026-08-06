@@ -22,6 +22,8 @@ export default defineConfig(({ mode }) => {
             short_name: 'YT Timer',
             description: 'An interval timer for YouTube videos.',
             theme_color: '#ffffff',
+            display: 'standalone',
+            start_url: '.',
             icons: [
               {
                 src: 'pwa-192x192.png',
