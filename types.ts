@@ -54,6 +54,7 @@ export namespace YT {
     playVideo: () => void;
     pauseVideo: () => void;
     stopVideo: () => void;
+    seekTo: (seconds: number, allowSeekAhead: boolean) => void;
     getCurrentTime: () => number;
     getDuration: () => number;
     getPlayerState: () => PlayerState;

@@ -1,49 +1,64 @@
 import React from 'react';
 import { Preset } from '../types';
-import YouTubeIcon from './icons/YouTubeIcon';
 import { formatSecondsToTime } from '../services/timeService';
 
 interface PresetManagerProps {
   presets: (Preset | null)[];
+  isLoading: boolean;
+  activePreset: Preset | null;
   onLoad: (slotIndex: number) => void;
 }
 
-const PresetManager: React.FC<PresetManagerProps> = ({ presets, onLoad }) => {
+const formatRange = (seconds: number[]): string => {
+  const min = Math.min(...seconds);
+  const max = Math.max(...seconds);
+  return min === max ? `${min}s` : `${min}–${max}s`;
+};
+
+const describeTimer = ({ intervals, duration, cooldownDuration }: Preset): string => {
+  // Intervals run: get ready, work, rest, work, rest...
+  const work = intervals ? intervals.filter((_, i) => i % 2 !== 0) : [duration!];
+  const rest = intervals ? intervals.filter((_, i) => i % 2 === 0 && i > 0) : [cooldownDuration!];
+  return [
+    work.length > 0 && `${formatRange(work)} work`,
+    rest.length > 0 && `${formatRange(rest)} rest`,
+  ].filter(Boolean).join(' · ');
+};
+
+const PresetManager: React.FC<PresetManagerProps> = ({ presets, isLoading, activePreset, onLoad }) => {
   return (
-    <div className="w-full max-w-4xl p-6">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-        {presets.map((preset, index) => (
-          <div key={index} className="bg-gray-700 p-4 rounded-lg flex flex-col">
-            <div>
-              {/* CHANGE: Removed fixed height (h-12) and added a bottom margin (mb-3) for consistent spacing. */}
-              <h4 className="font-bold text-white mb-3 overflow-hidden" title={preset?.title || `Preset ${index + 1}`}>
-                {preset?.title || `Preset ${index + 1}`}
-              </h4>
-              {preset ? (
-                <div className="text-sm text-gray-300 space-y-1 overflow-hidden">
-                   <div className="flex items-center gap-2">
-                     <YouTubeIcon className="w-4 h-4 text-red-400 flex-shrink-0" />
-                     <p className="truncate" title={preset.url}>{preset.url}</p>
-                   </div>
-                   <p><span className="font-semibold">Trigger:</span> {formatSecondsToTime(preset.triggerTimestamp)} | <span className="font-semibold">Timer:</span> {preset.intervals ? `${preset.intervals.length} varied intervals` : `${formatSecondsToTime(preset.duration!)} / ${formatSecondsToTime(preset.cooldownDuration!)}`}</p>
-                </div>
-              ) : (
-                <p className="text-sm text-gray-400 mt-4">Empty Slot</p>
-              )}
-            </div>
-            <div className="text-sm mt-4">
-                <button
-                    onClick={() => onLoad(index)}
-                    disabled={!preset}
-                    className="w-full text-white bg-green-600 hover:bg-green-700 focus:ring-4 focus:outline-none focus:ring-green-500 font-medium rounded-lg px-4 py-2 text-center transition-colors duration-300 disabled:bg-gray-600 disabled:cursor-not-allowed"
-                >
-                    Load
-                </button>
-            </div>
-          </div>
-        ))}
+    <section className="w-full max-w-4xl px-4 pb-8 pt-6">
+      <h1 className="mb-4 text-2xl font-bold">{activePreset ? 'Workouts' : 'Pick a workout'}</h1>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {presets.map((preset, index) => {
+          if (!preset) {
+            return isLoading ? <div key={index} className="h-28 animate-pulse rounded-2xl bg-gray-900 md:h-64" /> : null;
+          }
+          const isActive = preset === activePreset;
+          return (
+            <button
+              key={index}
+              type="button"
+              onClick={() => onLoad(index)}
+              className={`flex w-full items-center gap-4 rounded-2xl bg-gray-900 p-3 text-left ring-1 transition-colors hover:bg-gray-800 active:bg-gray-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-green-400 md:flex-col md:items-stretch ${isActive ? 'ring-2 ring-green-400' : 'ring-gray-800'}`}
+            >
+              <img
+                src={`https://i.ytimg.com/vi/${preset.videoId}/hqdefault.jpg`}
+                alt=""
+                className="aspect-video w-32 flex-shrink-0 rounded-lg bg-gray-800 object-cover md:w-full"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-balance font-semibold leading-snug">{preset.title}</span>
+                <span className="mt-2 block text-sm font-medium text-green-400">{describeTimer(preset)}</span>
+                <span className="mt-1 block text-sm text-gray-400">
+                  {isActive ? 'Playing now' : `Timer starts at ${preset.triggerTimestamp < 60 ? `0:${String(preset.triggerTimestamp).padStart(2, '0')}` : formatSecondsToTime(preset.triggerTimestamp)}`}
+                </span>
+              </span>
+            </button>
+          );
+        })}
       </div>
-    </div>
+    </section>
   );
 };
 

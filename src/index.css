@@ -4,6 +4,26 @@
 
 @layer base {
   body {
-    @apply bg-gray-800 text-white;
+    @apply bg-gray-950 text-white;
   }
+}
+
+/* Coherent breathing: one 11 second breath, half in and half out */
+.breathe-circle { animation: breathe-circle 11s ease-in-out infinite; }
+.breathe-in { animation: breathe-in 11s linear infinite; }
+.breathe-out { animation: breathe-out 11s linear infinite; }
+
+@keyframes breathe-circle {
+  0%, 100% { transform: scale(0.55); }
+  50% { transform: scale(1); }
+}
+@keyframes breathe-in {
+  0%, 48% { opacity: 1; }
+  50%, 98% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes breathe-out {
+  0%, 48% { opacity: 0; }
+  50%, 98% { opacity: 1; }
+  100% { opacity: 0; }
 }

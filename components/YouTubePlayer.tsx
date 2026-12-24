@@ -78,7 +78,7 @@ const setupPlayer = () => {
   }, [videoId]);
 
   return (
-    <div className="w-full aspect-video rounded-lg overflow-hidden mb-4">
+    <div className="w-full aspect-video overflow-hidden bg-black md:mt-4 md:rounded-2xl">
       <div id={PLAYER_CONTAINER_ID} className="w-full h-full"></div>
     </div>
   );

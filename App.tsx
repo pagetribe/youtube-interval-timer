@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback, useEffect } from 'react';
 import YouTubePlayer from './components/YouTubePlayer';
 import Timer from './components/Timer';
 import PresetManager from './components/PresetManager';
+import BreathingGuide from './components/BreathingGuide';
 import { extractYouTubeID } from './services/youtubeService';
 import { parseTimeToSeconds } from './services/timeService';
 import { YT, Preset } from './types';
@@ -12,9 +13,11 @@ const App: React.FC = () => {
   const [activeConfig, setActiveConfig] = useState<Preset | null>(null);
   const [presets, setPresets] = useState<(Preset | null)[]>(new Array(NUM_PRESETS).fill(null));
   
+  const [isLoadingPresets, setIsLoadingPresets] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [isTimerVisible, setIsTimerVisible] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   
   const playerRef = useRef<YT.Player | null>(null);
   const timeUpdateIntervalRef = useRef<number | null>(null);
@@ -118,7 +121,8 @@ const App: React.FC = () => {
       .catch(err => {
         console.error("Error fetching or parsing presets.json:", err);
         setError("Could not load presets from presets.json.");
-      });
+      })
+      .finally(() => setIsLoadingPresets(false));
   }, []);
 
 
@@ -141,12 +145,17 @@ const App: React.FC = () => {
 
   const handlePlayerStateChange = useCallback((state: YT.PlayerState) => {
     cleanupTimeCheck();
+    setIsPlaying(state === YT.PlayerState.PLAYING);
     if (state === YT.PlayerState.PLAYING) {
       timeUpdateIntervalRef.current = window.setInterval(handleTimeUpdate, 100); 
     } else {
       handleTimeUpdate();
     }
   }, [handleTimeUpdate]);
+
+  const handleSeek = useCallback((seconds: number) => {
+    playerRef.current?.seekTo(seconds, true);
+  }, []);
 
   useEffect(() => {
     if (!activeConfig || !playerRef.current) {
@@ -171,6 +180,7 @@ const App: React.FC = () => {
     setActiveConfig(null);
     setError(null);
     setCurrentTime(0);
+    setIsPlaying(false);
     setIsTimerVisible(false);
     playerRef.current?.destroy();
     playerRef.current = null;
@@ -178,7 +188,8 @@ const App: React.FC = () => {
   
   const handleLoadPreset = (slotIndex: number) => {
     const preset = presets[slotIndex];
-    if (preset) {
+    // Tapping the workout that is already playing must not close its video
+    if (preset && preset !== activeConfig) {
         resetApp();
         setActiveConfig(preset);
         window.scrollTo(0, 0); // Scroll to top
@@ -187,7 +198,7 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col items-center font-sans">
-      <main className="w-full max-w-4xl mx-auto flex flex-col items-center space-y-8">
+      <main className="w-full max-w-4xl mx-auto flex flex-col items-center">
         {activeConfig && (
           <div className="w-full relative">
             <YouTubePlayer
@@ -202,6 +213,8 @@ const App: React.FC = () => {
                 intervals={activeConfig.intervals}
                 triggerTimestamp={activeConfig.triggerTimestamp}
                 currentTime={currentTime} 
+                isPlaying={isPlaying}
+                onSeek={handleSeek}
               />
             )}
           </div>
@@ -209,6 +222,8 @@ const App: React.FC = () => {
 
         <PresetManager 
           presets={presets}
+          isLoading={isLoadingPresets}
+          activePreset={activeConfig}
           onLoad={handleLoadPreset}
         />
         
@@ -218,6 +233,8 @@ const App: React.FC = () => {
                 <span className="block sm:inline">{error}</span>
             </div>
         )}
+
+        <BreathingGuide />
       </main>
     </div>
   );

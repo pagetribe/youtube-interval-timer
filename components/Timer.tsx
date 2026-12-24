@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useBeep } from '../hooks/useBeep';
+import { useVoiceNext } from '../hooks/useVoiceNext';
 
 interface TimerProps {
   duration?: number;
@@ -7,13 +8,16 @@ interface TimerProps {
   intervals?: number[];
   triggerTimestamp: number;
   currentTime: number;
+  isPlaying: boolean;
+  onSeek: (seconds: number) => void;
 }
 
 const GET_READY_SECONDS = 4;
 const FINISHING_SECONDS = 4;
+const SEEK_MARGIN_SECONDS = 0.1; // Land just inside the purple countdown, not just before it
 const PREPARING_SECONDS = 4; // Beep for this many seconds before the next cycle
 
-const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, triggerTimestamp, currentTime }) => {
+const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, triggerTimestamp, currentTime, isPlaying, onSeek }) => {
   const { playBeeps } = useBeep();
   const lastBeepKeyRef = useRef<string | null>(null);
   const prevStatusRef = useRef<string | null>(null);
@@ -24,6 +28,7 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
   let status: 'starting' | 'running' | 'finishing' | 'cooldown' | 'preparing' | 'done';
   let progress = 0;
   let circleColorClass: string;
+  let restRemaining = 0; // Exact seconds left in the rest, set during blue
   let cycleOrIntervalIndex: number;
 
   if (intervals && intervals.length > 0) {
@@ -78,6 +83,7 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
         } else {
           status = 'cooldown';
           circleColorClass = 'stroke-blue-400';
+          restRemaining = currentIntervalDuration - timeIntoInterval;
         }
       }
     }
@@ -127,6 +133,7 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
         status = 'cooldown';
         circleColorClass = 'stroke-blue-400';
         const timeIntoCooldown = timeIntoCycle - startOfCooldown;
+        restRemaining = cooldownDuration - timeIntoCooldown;
         displayedTime = Math.max(0, cooldownDuration - Math.floor(timeIntoCooldown));
         progress = (cooldownDuration - timeIntoCooldown) / cooldownDuration;
       } else {
@@ -156,6 +163,7 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
         status = 'cooldown';
         circleColorClass = 'stroke-blue-400';
         const timeIntoCooldown = timeIntoCycle - startOfCooldown;
+        restRemaining = cooldownDuration - timeIntoCooldown;
         displayedTime = Math.max(0, cooldownDuration - Math.floor(timeIntoCooldown));
         progress = (cooldownDuration - timeIntoCooldown) / cooldownDuration;
       } else {
@@ -171,6 +179,11 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
   }
 
   progress = Math.max(0, Math.min(1, progress));
+
+  // Saying "next" during blue jumps the video, and so the timer, to the purple countdown
+  const voiceStatus = useVoiceNext(status === 'cooldown' && isPlaying, () => {
+    onSeek(currentTime + restRemaining - PREPARING_SECONDS + SEEK_MARGIN_SECONDS);
+  });
 
   const radius = 45;
   const circumference = 2 * Math.PI * radius;
@@ -237,6 +250,13 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
           {displayedTime}
         </text>
       </svg>
+      {status === 'cooldown' && voiceStatus !== 'off' && (
+        <p className="mt-1 rounded bg-black/75 px-1 text-center text-sm font-bold text-white">
+          {voiceStatus === 'listening' && 'Say “next”'}
+          {voiceStatus === 'blocked' && 'Microphone is blocked'}
+          {voiceStatus === 'unavailable' && 'Can’t listen for “next”'}
+        </p>
+      )}
     </div>
   );
 };
