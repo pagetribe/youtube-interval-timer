@@ -55,7 +55,8 @@ const STILL_UP_FROM = 1; // That last push is over by now, so a stomach still up
 const STILL_UP_UNTIL = 1.75;
 const STILL_UP_SHARE = 0.6;
 const TIMING_FROM_SECONDS = 8; // Enough breathing to judge its timing as a whole
-const MAX_PHASE = 1.5; // About 2.6 seconds early or late
+const MAX_LATE = 1.2; // About 2.1 seconds. Breaths in time reach 1.8
+const MAX_EARLY = 1.3; // About 2.3 seconds. Breaths in time reach 2.1
 const MIN_TIMING_SWING = 0.5; // Of the usual swing
 const MIN_TIMING_STEADINESS = 0.4;
 const UNEVEN = 0.1; // Steadiness of movement that isn't breathing in and out
@@ -283,7 +284,7 @@ export class BreathSync {
       const difference = Math.atan2(across, along) - this.usualLag;
       const lateness = Math.atan2(Math.sin(difference), Math.cos(difference));
       Object.assign(details, { lateness, swing, steadiness: fit.steadiness });
-      if (swing > MIN_TIMING_SWING * this.usualSwing && fit.steadiness > MIN_TIMING_STEADINESS && Math.abs(lateness) > MAX_PHASE) {
+      if (swing > MIN_TIMING_SWING * this.usualSwing && fit.steadiness > MIN_TIMING_STEADINESS && (lateness > MAX_LATE || -lateness > MAX_EARLY)) {
         this.breathFailed = breath;
         details.rule = 'early or late';
         return 'outOfSync';

@@ -8,6 +8,7 @@ const CHECKS_BEFORE_CHIME = 4;
 const GOOD_CHECK_WORTH = 0.15; // Small signs of drifting add up, and fade slowly while in time
 const SECONDS_BETWEEN_CHIMES = 11; // From the start of one to the start of the next
 const SENSOR_WAIT_SECONDS = 2;
+const QUIET_SECONDS = 0.4; // Phones report nothing while perfectly still
 const PICK_UP_SECONDS = 5; // Reaching for the phone at the end isn't breathing
 const MIN_SAVED_SECONDS = 30; // Too short a session says nothing about improving
 
@@ -50,22 +51,28 @@ export const useBreathSync = () => {
     let driftingChecks = 0;
     const resets: Reset[] = [];
 
+    let latest: TiltSample | null = null;
+    const addTilt = (sample: TiltSample) => {
+      latest = sample;
+      sync.add(sample);
+      const last = samples[samples.length - 1];
+      if (!last || sample.time - last.time >= 0.9 / POINTS_PER_SECOND) samples.push(sample);
+    };
+
     const onTilt = (event: DeviceOrientationEvent) => {
       if (event.beta === null || event.gamma === null) return;
       if (!hasSensor) setSensor('working');
       hasSensor = true;
       const time = (performance.now() - startedAt) / 1000;
       if (time < 0) return;
-      const sample = { time, beta: event.beta, gamma: event.gamma };
-      sync.add(sample);
-      const last = samples[samples.length - 1];
-      if (!last || time - last.time >= 0.9 / POINTS_PER_SECOND) samples.push(sample);
+      addTilt({ time, beta: event.beta, gamma: event.gamma });
     };
 
     const checker = window.setInterval(() => {
       const time = (performance.now() - startedAt) / 1000;
       if (!hasSensor && time > SENSOR_WAIT_SECONDS - delaySeconds) setSensor('blocked');
-      if (samples.length === 0) return;
+      if (!latest) return;
+      if (time - latest.time > QUIET_SECONDS) addTilt({ ...latest, time }); // Still lying the same way
       if (time < (resets[resets.length - 1]?.from ?? 0)) return; // Resting after a chime, so nothing to judge
       const state = sync.check();
       checks.push({ time, state, rise: sync.rise });
