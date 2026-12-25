@@ -13,6 +13,12 @@
 .breathe-in { animation: breathe-in 11s linear infinite; }
 .breathe-out { animation: breathe-out 11s linear infinite; }
 
+.breathe-ready { animation: breathe-ready 5s linear both; } /* The 5 second get-ready ring */
+
+@keyframes breathe-ready {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
 @keyframes breathe-circle {
   0%, 100% { transform: scale(0.55); }
   50% { transform: scale(1); }
