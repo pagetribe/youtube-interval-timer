@@ -9,6 +9,7 @@ interface TimerProps {
   triggerTimestamp: number;
   currentTime: number;
   isPlaying: boolean;
+  voiceNext?: boolean;
   onSeek: (seconds: number) => void;
 }
 
@@ -17,7 +18,7 @@ const FINISHING_SECONDS = 4;
 const SEEK_MARGIN_SECONDS = 0.1; // Land just inside the purple countdown, not just before it
 const PREPARING_SECONDS = 4; // Beep for this many seconds before the next cycle
 
-const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, triggerTimestamp, currentTime, isPlaying, onSeek }) => {
+const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, triggerTimestamp, currentTime, isPlaying, voiceNext = true, onSeek }) => {
   const { playBeeps } = useBeep();
   const lastBeepKeyRef = useRef<string | null>(null);
   const prevStatusRef = useRef<string | null>(null);
@@ -181,7 +182,7 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
   progress = Math.max(0, Math.min(1, progress));
 
   // Saying "next" during blue jumps the video, and so the timer, to the purple countdown
-  const voiceStatus = useVoiceNext(status === 'cooldown' && isPlaying, () => {
+  const voiceStatus = useVoiceNext(voiceNext && status === 'cooldown' && isPlaying, () => {
     onSeek(currentTime + restRemaining - PREPARING_SECONDS + SEEK_MARGIN_SECONDS);
   });
 

@@ -79,6 +79,7 @@ const App: React.FC = () => {
               url: p.url,
               videoId: videoId,
               triggerTimestamp: triggerTimestamp,
+              voiceNext: p.voiceNext,
               intervals: p.intervals,
             } as Preset;
           } else if (p.duration !== undefined && p.cooldownDuration !== undefined) {
@@ -94,6 +95,7 @@ const App: React.FC = () => {
               url: p.url,
               videoId: videoId,
               triggerTimestamp: triggerTimestamp,
+              voiceNext: p.voiceNext,
               duration: duration,
               cooldownDuration: cooldownDuration,
             } as Preset;
@@ -214,6 +216,7 @@ const App: React.FC = () => {
                 triggerTimestamp={activeConfig.triggerTimestamp}
                 currentTime={currentTime} 
                 isPlaying={isPlaying}
+                voiceNext={activeConfig.voiceNext}
                 onSeek={handleSeek}
               />
             )}

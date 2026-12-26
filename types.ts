@@ -14,6 +14,7 @@ export interface Preset {
   cooldownDuration?: number;
   intervals?: number[];
   title?: string;
+  voiceNext?: boolean; // false keeps the microphone off, as phones blip each time it comes on
 }
 
 
