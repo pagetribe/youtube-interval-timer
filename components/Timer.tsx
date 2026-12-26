@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useBeep } from '../hooks/useBeep';
-import { useVoiceNext } from '../hooks/useVoiceNext';
+import { MICROPHONE_BLIPS, useVoiceNext } from '../hooks/useVoiceNext';
 
 interface TimerProps {
   duration?: number;
@@ -22,6 +22,8 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
   const { playBeeps } = useBeep();
   const lastBeepKeyRef = useRef<string | null>(null);
   const prevStatusRef = useRef<string | null>(null);
+  const isToneLeftToBlipRef = useRef(false); // The phone's blip stands in for the tone at the start of blue
+  const hasListenedRef = useRef(false); // The microphone came on in this rest, so it blips when it goes off
 
   const timeSinceTrigger = currentTime - triggerTimestamp;
 
@@ -195,16 +197,21 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
     const currentStatus = status;
     const previousStatus = prevStatusRef.current;
 
+    const isMicGoingOff = MICROPHONE_BLIPS && hasListenedRef.current && previousStatus === 'cooldown' && currentStatus === 'preparing';
+
     if (previousStatus && currentStatus !== previousStatus) {
+      hasListenedRef.current = false;
+      isToneLeftToBlipRef.current = false;
       if ((currentStatus === 'running' || currentStatus === 'cooldown') && previousStatus !== 'done') {
-        playBeeps(1, 523, 1000, 250, 'sine');
+        if (MICROPHONE_BLIPS && voiceNext && isPlaying && currentStatus === 'cooldown') isToneLeftToBlipRef.current = true;
+        else playBeeps(1, 523, 1000, 250, 'sine');
       }
     }
     
     const beepKey = `${cycleOrIntervalIndex}-${status}-${displayedTime}`;
     if (lastBeepKeyRef.current !== beepKey) {
       if (status === 'starting' || status === 'preparing') {
-        playBeeps(1, 660, 100);
+        if (!isMicGoingOff) playBeeps(1, 660, 100);
         lastBeepKeyRef.current = beepKey;
       } else if (status === 'finishing') {
         playBeeps(1, 880, 150);
@@ -213,7 +220,18 @@ const Timer: React.FC<TimerProps> = ({ duration, cooldownDuration, intervals, tr
     }
 
     prevStatusRef.current = currentStatus;
-  }, [cycleOrIntervalIndex, status, displayedTime, playBeeps]);
+  }, [cycleOrIntervalIndex, status, displayedTime, playBeeps, voiceNext, isPlaying]);
+
+  // If the microphone can't come on there is no blip, so play the tone after all
+  useEffect(() => {
+    if (voiceStatus === 'listening') {
+      hasListenedRef.current = true;
+      isToneLeftToBlipRef.current = false;
+    } else if (voiceStatus !== 'off' && isToneLeftToBlipRef.current) {
+      isToneLeftToBlipRef.current = false;
+      playBeeps(1, 523, 1000, 250, 'sine');
+    }
+  }, [voiceStatus, playBeeps]);
 
   return (
     <div className="absolute top-4 right-4 w-28 h-28 md:w-32 md:h-32 pointer-events-none z-10">

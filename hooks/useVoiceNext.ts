@@ -4,6 +4,9 @@ type VoiceStatus = 'off' | 'listening' | 'blocked' | 'unavailable';
 
 const RESTART_DELAY_MS = 300;
 
+/** Android plays its own blip when the microphone comes on or goes off. Websites can't stop it. */
+export const MICROPHONE_BLIPS = /Android/i.test(navigator.userAgent);
+
 /** Listens for the spoken word "next" only while `active`; the microphone is off otherwise. */
 export const useVoiceNext = (active: boolean, onNext: () => void): VoiceStatus => {
   const [status, setStatus] = useState<VoiceStatus>('off');
