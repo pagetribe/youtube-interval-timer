@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { BreathPartName, BreathPattern } from '../services/breathPattern';
 
 export type BreathSound = 'bell' | 'waves';
 
-const HALF_BREATH_SECONDS = 5.5; // Matches the 11 second animation in src/index.css
-const WAVE_FADE_OUT_SECONDS = 4; // Breathing in dies away slowly, so breathing out builds up just as slowly
+const BELLS: Record<BreathPartName, [hz: number, loudness: number]> = {
+  'Breathe in': [528, 0.25],
+  Hold: [440, 0.1],
+  'Breathe out': [396, 0.25],
+};
+const WAVE_FADE_OUT_SHARE = 4 / 5.5; // Breathing in dies away slowly, so breathing out builds up just as slowly
 export const REST_SECONDS = 2; // From the start of a chime to the new breath in
 const QUICK_FADE_SECONDS = 0.3;
 const SPEAK_AHEAD_SECONDS = 2; // Words are queued this far ahead
 
-const addBell = (samples: Float32Array, rate: number, startSeconds: number, hz: number) => {
+const addBell = (samples: Float32Array, rate: number, startSeconds: number, hz: number, loudness: number) => {
   const first = Math.round(startSeconds * rate);
   const count = Math.round(4 * rate);
   for (let i = 0; i < count; i++) {
@@ -17,36 +22,38 @@ const addBell = (samples: Float32Array, rate: number, startSeconds: number, hz: 
     const fadeOut = Math.min(1, (count - i) / (0.2 * rate));
     const ring = Math.sin(2 * Math.PI * hz * t) * Math.exp(-1.3 * t)
       + 0.3 * Math.sin(2 * Math.PI * hz * 2.76 * t) * Math.exp(-4 * t);
-    samples[first + i] += 0.25 * attack * fadeOut * ring;
+    samples[(first + i) % samples.length] += loudness * attack * fadeOut * ring;
   }
 };
 
-/** Breathing in is a soft wave. Breathing out is the very same wave played backwards. */
-const addWaves = (samples: Float32Array, rate: number) => {
-  const count = Math.floor(samples.length / 2);
-  const fadeIn = HALF_BREATH_SECONDS - WAVE_FADE_OUT_SECONDS;
+/** A soft wave that dies away slowly, from this moment on. */
+const makeWave = (count: number, rate: number): Float32Array => {
+  const wave = new Float32Array(count);
   let once = 0;
   let twice = 0;
   for (let i = 0; i < count; i++) {
-    const t = i / rate;
-    const cutoffHz = 250 + (900 * i) / count;
+    const through = i / count;
+    const cutoffHz = 250 + 900 * through;
     const mix = 1 - Math.exp((-2 * Math.PI * cutoffHz) / rate);
     once += mix * (Math.random() * 2 - 1 - once);
     twice += mix * (once - twice);
-    const fade = t < fadeIn ? t / fadeIn : (HALF_BREATH_SECONDS - t) / WAVE_FADE_OUT_SECONDS;
-    const value = 1.1 * (0.5 - 0.5 * Math.cos(Math.PI * fade)) * twice; // Smooth, never abrupt
-    samples[i] = value;
-    samples[samples.length - 1 - i] = value;
+    const fade = through < 1 - WAVE_FADE_OUT_SHARE ? through / (1 - WAVE_FADE_OUT_SHARE) : (1 - through) / WAVE_FADE_OUT_SHARE;
+    wave[i] = 1.1 * (0.5 - 0.5 * Math.cos(Math.PI * fade)) * twice; // Smooth, never abrupt
   }
+  return wave;
 };
 
-/** Fills one whole breath of sound: the "in" half, then the "out" half. */
-export const fillBreath = (samples: Float32Array, rate: number, sound: BreathSound) => {
-  if (sound === 'bell') {
-    addBell(samples, rate, 0, 528);
-    addBell(samples, rate, HALF_BREATH_SECONDS, 396);
-  } else {
-    addWaves(samples, rate);
+/** Fills one whole breath of sound. Holds are quiet with waves, and a softer bell marks each one with bells. */
+export const fillBreath = (samples: Float32Array, rate: number, sound: BreathSound, pattern: BreathPattern) => {
+  for (const { name, start, seconds } of pattern.parts) {
+    if (sound === 'bell') {
+      const [hz, loudness] = BELLS[name];
+      addBell(samples, rate, start, hz, loudness);
+    } else if (name !== 'Hold') {
+      // Breathing out is the same wave played backwards
+      const wave = makeWave(Math.floor(seconds * rate), rate);
+      samples.set(name === 'Breathe in' ? wave : wave.reverse(), Math.floor(start * rate));
+    }
   }
 };
 
@@ -67,10 +74,12 @@ const playCountIn = (context: AudioContext, breathingStartsAt: number) => {
 };
 
 const VOICE_VOLUME = 0.12; // Barely above the waves: people are meditating
-const VOICE_URLS = [
-  new URL('../sounds/breathe-in.wav', import.meta.url).href,
-  new URL('../sounds/breathe-out.wav', import.meta.url).href,
-];
+const VOICE_URLS: Record<BreathPartName, string> = {
+  'Breathe in': new URL('../sounds/breathe-in.wav', import.meta.url).href,
+  Hold: new URL('../sounds/hold.wav', import.meta.url).href,
+  'Breathe out': new URL('../sounds/breathe-out.wav', import.meta.url).href,
+};
+type Voices = Record<BreathPartName, AudioBuffer>;
 
 /** A fading echo, as in a quiet room, so words melt away instead of stopping. */
 const createEcho = (context: AudioContext): ConvolverNode => {
@@ -106,20 +115,21 @@ interface Run {
   voice: GainNode; // Of the words and their echo
   echo: ConvolverNode;
   startsAt: number;
-  nextHalf: number; // Half breaths already dealt with
+  nextPart: number; // Parts of breaths already dealt with
   wordsLeft: number;
 }
 
 interface Playing {
   context: AudioContext;
   breath: AudioBuffer;
-  everyBreath: boolean; // Say "in" and "out" all the time, not only to begin
-  voices: AudioBuffer[] | null; // null until loaded
+  pattern: BreathPattern;
+  everyBreath: boolean; // Say the words all the time, not only to begin
+  voices: Voices | null; // null until loaded
   run: Run;
   speaker: number;
 }
 
-const startRun = (context: AudioContext, breath: AudioBuffer, startsAt: number, everyBreath: boolean): Run => {
+const startRun = (context: AudioContext, breath: AudioBuffer, pattern: BreathPattern, startsAt: number, everyBreath: boolean): Run => {
   const source = context.createBufferSource();
   source.buffer = breath;
   source.loop = true;
@@ -130,31 +140,35 @@ const startRun = (context: AudioContext, breath: AudioBuffer, startsAt: number, 
   voice.connect(context.destination);
   const echo = createEcho(context);
   echo.connect(voice);
-  return { source, volume, voice, echo, startsAt, nextHalf: 0, wordsLeft: everyBreath ? Infinity : 2 };
+  return { source, volume, voice, echo, startsAt, nextPart: 0, wordsLeft: everyBreath ? Infinity : pattern.parts.length };
 };
 
 /** Queues the words that are nearly due, each as its sound begins. */
-const speakDue = ({ context, voices, everyBreath, run }: Playing) => {
+const speakDue = ({ context, voices, everyBreath, pattern, run }: Playing) => {
   if (!voices) return;
+  const { parts } = pattern;
   while (run.wordsLeft > 0) {
-    const at = run.startsAt + run.nextHalf * HALF_BREATH_SECONDS;
+    const part = parts[run.nextPart % parts.length];
+    const at = run.startsAt + Math.floor(run.nextPart / parts.length) * pattern.seconds + part.start;
     if (at > context.currentTime + SPEAK_AHEAD_SECONDS) return;
     const isLate = at < context.currentTime - 0.05;
-    const isOutFirst = !everyBreath && run.wordsLeft === 2 && run.nextHalf % 2 === 1; // Always "in" before "out"
-    if (!isLate && !isOutFirst) {
-      speakSoftly(context, voices[run.nextHalf % 2], at, run);
+    const isTooSoon = !everyBreath && run.wordsLeft === parts.length && part.name !== 'Breathe in'; // Always "in" first
+    if (!isLate && !isTooSoon) {
+      speakSoftly(context, voices[part.name], at, run);
       run.wordsLeft--;
     }
-    run.nextHalf++;
+    run.nextPart++;
   }
 };
 
-const loadVoices = (context: AudioContext): Promise<AudioBuffer[]> =>
-  Promise.all(VOICE_URLS.map(async url => {
+const loadVoices = async (context: AudioContext): Promise<Voices> => {
+  const loaded = await Promise.all(Object.entries(VOICE_URLS).map(async ([name, url]) => {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-    return context.decodeAudioData(await response.arrayBuffer());
+    return [name, await context.decodeAudioData(await response.arrayBuffer())];
   }));
+  return Object.fromEntries(loaded);
+};
 
 export const useBreathSounds = () => {
   const playingRef = useRef<Playing | null>(null);
@@ -174,7 +188,7 @@ export const useBreathSounds = () => {
   const chime = useCallback((startsAgain: boolean): number | null => {
     const playing = playingRef.current;
     if (!playing) return startsAgain ? REST_SECONDS : null;
-    const { context, breath, everyBreath, run } = playing;
+    const { context, breath, pattern, everyBreath, run } = playing;
     const at = context.currentTime + 0.02;
     for (const { gain } of [run.volume, run.voice]) {
       gain.setValueAtTime(1, at);
@@ -183,13 +197,13 @@ export const useBreathSounds = () => {
     if (startsAgain) {
       run.source.onended = () => run.voice.disconnect(); // Drops any word still queued
       run.source.stop(at + QUICK_FADE_SECONDS);
-      playing.run = startRun(context, breath, at + REST_SECONDS, everyBreath);
+      playing.run = startRun(context, breath, pattern, at + REST_SECONDS, everyBreath);
     } else {
       for (const { gain } of [run.volume, run.voice]) {
         gain.setValueAtTime(0, at + REST_SECONDS);
         gain.linearRampToValueAtTime(1, at + REST_SECONDS + 1);
       }
-      run.wordsLeft = everyBreath ? Infinity : 2;
+      run.wordsLeft = everyBreath ? Infinity : pattern.parts.length;
     }
     // Lower than the bells that lead the breathing. The higher parts are what a phone's small speaker plays best
     for (const [hz, loudness, seconds] of [[330, 0.08, 4.5], [330 * 2.76, 0.03, 2.5], [330 * 5.4, 0.006, 0.8]]) {
@@ -206,21 +220,22 @@ export const useBreathSounds = () => {
     return startsAgain ? at + REST_SECONDS - context.currentTime : null;
   }, []);
 
-  // Call from a tap: browsers only allow sound after one
-  const start = useCallback((sound: BreathSound, everyBreath: boolean, delaySeconds: number) => {
+  // Create the context in a tap: browsers only allow sound after one
+  const start = useCallback((context: AudioContext, pattern: BreathPattern, sound: BreathSound, everyBreath: boolean, delaySeconds: number) => {
     stop();
-    const context = new AudioContext();
+    if (context.state !== 'running') context.resume().catch(e => console.error('Could not start the sound:', e));
     const breathingStartsAt = context.currentTime + delaySeconds;
     const rate = context.sampleRate;
-    const breath = context.createBuffer(1, Math.round(rate * HALF_BREATH_SECONDS * 2), rate);
-    fillBreath(breath.getChannelData(0), rate, sound);
+    const breath = context.createBuffer(1, Math.round(rate * pattern.seconds), rate);
+    fillBreath(breath.getChannelData(0), rate, sound, pattern);
     playCountIn(context, breathingStartsAt);
     const playing: Playing = {
       context,
       breath,
+      pattern,
       everyBreath,
       voices: null,
-      run: startRun(context, breath, breathingStartsAt, everyBreath),
+      run: startRun(context, breath, pattern, breathingStartsAt, everyBreath),
       speaker: window.setInterval(() => speakDue(playing), 500),
     };
     playingRef.current = playing;

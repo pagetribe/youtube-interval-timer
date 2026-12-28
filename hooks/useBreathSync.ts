@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BreathSession, buildSession, Check, measureInTime, POINTS_PER_SECOND, Reset } from '../services/breathSession';
 import { addToHistory, loadHistory } from '../services/breathHistory';
+import { BreathClock, BreathPattern } from '../services/breathPattern';
 import { BreathSync, TiltSample } from '../services/breathSync';
 
 const CHECK_MS = 250;
 const CHECKS_BEFORE_CHIME = 4;
 const GOOD_CHECK_WORTH = 0.15; // Small signs of drifting add up, and fade slowly while in time
-const SECONDS_BETWEEN_CHIMES = 11; // From the start of one to the start of the next
+const MIN_SECONDS_BETWEEN_CHIMES = 11; // Or a whole breath, if longer. From the start of one to the start of the next
 const SENSOR_WAIT_SECONDS = 2;
 const QUIET_SECONDS = 0.4; // Phones report nothing while perfectly still
 const PICK_UP_SECONDS = 5; // Reaching for the phone at the end isn't breathing
@@ -19,6 +20,15 @@ export interface BreathReport {
 }
 
 export type SensorState = 'waiting' | 'working' | 'blocked';
+
+/** Some browsers ask before sharing movement. Call from a tap. Finishes once the question is answered. */
+export const askForMovement = async (): Promise<void> => {
+  try {
+    await (window as any).DeviceOrientationEvent?.requestPermission?.();
+  } catch (e) {
+    console.error('Movement not allowed:', e);
+  }
+};
 
 /**
  * While breathing, calls onDrift when the phone feels a stomach out of time with the circle.
@@ -36,13 +46,15 @@ export const useBreathSync = () => {
     finishRef.current = null;
   }, []);
 
-  const start = useCallback((delaySeconds: number, lastChimeAllowed: number, onDrift: () => number | null) => {
+  const start = useCallback((pattern: BreathPattern, delaySeconds: number, lastChimeAllowed: number, onDrift: () => number | null) => {
     finishRef.current?.(false);
     setReport(null);
     setSensor('waiting');
 
     const startedAt = performance.now() + delaySeconds * 1000; // When the circle starts moving
     const sync = new BreathSync();
+    const clock = new BreathClock(pattern); // Samples, checks and resets are kept in its time
+    const secondsBetweenChimes = Math.max(MIN_SECONDS_BETWEEN_CHIMES, pattern.seconds);
     const samples: TiltSample[] = [];
     const checks: Check[] = [];
     let hasSensor = false;
@@ -51,9 +63,11 @@ export const useBreathSync = () => {
     let driftingChecks = 0;
     const resets: Reset[] = [];
 
-    let latest: TiltSample | null = null;
-    const addTilt = (sample: TiltSample) => {
-      latest = sample;
+    let restingUntil = 0;
+    let latest: TiltSample | null = null; // In real time
+    const addTilt = (real: TiltSample) => {
+      latest = real;
+      const sample = { ...real, time: clock.toCircle(real.time) };
       sync.add(sample);
       const last = samples[samples.length - 1];
       if (!last || sample.time - last.time >= 0.9 / POINTS_PER_SECOND) samples.push(sample);
@@ -73,33 +87,33 @@ export const useBreathSync = () => {
       if (!hasSensor && time > SENSOR_WAIT_SECONDS - delaySeconds) setSensor('blocked');
       if (!latest) return;
       if (time - latest.time > QUIET_SECONDS) addTilt({ ...latest, time }); // Still lying the same way
-      if (time < (resets[resets.length - 1]?.from ?? 0)) return; // Resting after a chime, so nothing to judge
+      if (time < restingUntil) return; // Resting after a chime, so nothing to judge
       const state = sync.check();
-      checks.push({ time, state, rise: sync.rise });
+      checks.push({ time: clock.toCircle(time), state, rise: sync.rise });
       // A second of drifting in all, so an odd moment in a good breath doesn't chime
       driftingChecks = state === 'outOfSync' ? Math.min(CHECKS_BEFORE_CHIME, driftingChecks + 1) : Math.max(0, driftingChecks - GOOD_CHECK_WORTH);
       const isDrifting = state === 'outOfSync' && driftingChecks >= CHECKS_BEFORE_CHIME;
-      if (isDrifting && time <= lastChimeAllowed && time - lastChimeAt >= SECONDS_BETWEEN_CHIMES) {
+      if (isDrifting && time <= lastChimeAllowed && time - lastChimeAt >= secondsBetweenChimes) {
         lastChimeAt = time;
         chimes++;
         driftingChecks = 0;
         const rest = onDrift();
         if (rest === null) return;
-        const from = time + rest;
+        restingUntil = time + rest;
+        clock.restart(time, restingUntil);
+        const from = clock.toCircle(restingUntil);
         sync.restart(from);
-        resets.push({ at: time, from });
+        resets.push({ at: clock.toCircle(time), from });
       }
     }, CHECK_MS);
 
-    let finished = false;
     finishRef.current = (showReport) => {
-      finished = true;
       clearInterval(checker);
       window.removeEventListener('deviceorientation', onTilt);
       if (showReport && hasSensor) {
-        const end = (performance.now() - startedAt) / 1000 - PICK_UP_SECONDS;
+        const end = clock.toCircle((performance.now() - startedAt) / 1000 - PICK_UP_SECONDS);
         const hasJudged = checks.some(c => c.time <= end && c.state !== 'learning');
-        const session = buildSession(samples, checks, resets);
+        const session = buildSession(samples, checks, resets, clock.stretch);
         const inTime = hasJudged && session ? measureInTime(session, end) : null;
         const inSyncPercent = inTime?.percent ?? null;
         setReport({ inSyncPercent, chimes, session });
@@ -107,13 +121,7 @@ export const useBreathSync = () => {
       }
     };
 
-    const listen = () => {
-      if (!finished) window.addEventListener('deviceorientation', onTilt);
-    };
-    // iPhones ask before sharing movement
-    const requestPermission = (window as any).DeviceOrientationEvent?.requestPermission;
-    if (requestPermission) requestPermission().then(listen).catch((e: unknown) => console.error('Movement not allowed:', e));
-    else listen();
+    window.addEventListener('deviceorientation', onTilt);
   }, []);
 
   useEffect(() => () => finishRef.current?.(false), []);

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BreathSound, REST_SECONDS, useBreathSounds } from '../hooks/useBreathSounds';
-import { useBreathSync } from '../hooks/useBreathSync';
+import { askForMovement, useBreathSync } from '../hooks/useBreathSync';
+import { buildPattern, PACE_STEP, PatternId, PATTERNS, patternStyles } from '../services/breathPattern';
 import BreathResult from './BreathResult';
 import BreathHistory from './BreathHistory';
 
@@ -12,14 +13,14 @@ const GET_READY_SECONDS = 5; // Matches .breathe-ready in src/index.css
 
 type Mode = 'breathe' | 'track';
 
-const BREATH_SECONDS = 11;
 const LAST_CHIME_SECONDS = 3; // A chime needs this long to ring before the end
-const breathsIn = (minutes: number) => Math.round((minutes * 60) / BREATH_SECONDS);
 const MIN_MINUTES = 1;
 const MAX_MINUTES = 60;
 const DEFAULT_MINUTES = 6;
 
 const SOUND_STORAGE_KEY = 'breathing-sound';
+const PATTERN_STORAGE_KEY = 'breathing-pattern';
+const PACE_STORAGE_KEY = 'breathing-pace-'; // One for each pattern
 const MINUTES_STORAGE_KEY = 'breathing-minutes';
 const VOICE_STORAGE_KEY = 'breathing-voice-every-breath';
 
@@ -49,13 +50,26 @@ const loadMinutes = (): number => {
   return Number.isInteger(saved) && saved >= MIN_MINUTES && saved <= MAX_MINUTES ? saved : DEFAULT_MINUTES;
 };
 
-/** Coherent breathing: 5.5 seconds in, 5.5 seconds out. The pace lives in src/index.css. */
+const loadPattern = (): PatternId => PATTERNS.find(({ id }) => id === readSaved(PATTERN_STORAGE_KEY))?.id ?? 'even';
+
+const loadPace = (id: PatternId): number => {
+  const { min, max, usual } = PATTERNS.find(p => p.id === id)!;
+  const saved = Number(readSaved(PACE_STORAGE_KEY + id));
+  return Number.isInteger(saved / PACE_STEP) && saved >= min && saved <= max ? saved : usual;
+};
+
+/** A circle, sounds and words to breathe with. The patterns live in services/breathPattern.ts. */
 const BreathingGuide: React.FC = () => {
   const [mode, setMode] = useState<Mode | null>(null);
   const [isReady, setIsReady] = useState(false); // True once the get-ready ring is full
   const isOn = mode !== null;
   const [sound, setSound] = useState<BreathSound>(loadSound);
   const [minutes, setMinutes] = useState(loadMinutes);
+  const [patternId, setPatternId] = useState(loadPattern);
+  const [pace, setPace] = useState(() => loadPace(patternId)); // Seconds breathing in
+  const kind = PATTERNS.find(({ id }) => id === patternId)!;
+  const pattern = useMemo(() => buildPattern(patternId, pace), [patternId, pace]);
+  const sessionSeconds = Math.round((minutes * 60) / pattern.seconds) * pattern.seconds; // Whole breaths
   const [isEveryBreath, setIsEveryBreath] = useState(() => readSaved(VOICE_STORAGE_KEY) === 'on');
   const [timing, setTiming] = useState({ startedAt: 0, breathingAt: 0 }); // When the latest breathing began
   const [isResting, setIsResting] = useState(false); // Between a chime and the new breath in
@@ -64,23 +78,41 @@ const BreathingGuide: React.FC = () => {
   const sounds = useBreathSounds();
   const { start: startSync, stop: stopSync, clearReport, sensor, report, history } = useBreathSync();
 
-  const start = (newMode: Mode) => {
-    sounds.start(sound, isEveryBreath, GET_READY_SECONDS);
+  const [isAsking, setIsAsking] = useState(false); // The browser's question about movement is open
+  const isGoneRef = useRef(false);
+  useEffect(() => {
+    isGoneRef.current = false;
+    return () => {
+      isGoneRef.current = true;
+    };
+  }, []);
+
+  const start = async (newMode: Mode) => {
+    const context = new AudioContext();
+    setIsChoosing(false);
+    if (newMode === 'track') {
+      setIsAsking(true);
+      await askForMovement(); // Nothing counts down until it is answered
+      if (isGoneRef.current) {
+        context.close();
+        return;
+      }
+      setIsAsking(false);
+    }
+    sounds.start(context, pattern, sound, isEveryBreath, GET_READY_SECONDS);
     const now = performance.now();
     setTiming({ startedAt: now, breathingAt: now + GET_READY_SECONDS * 1000 });
     setIsResting(false);
-    const length = breathsIn(minutes) * BREATH_SECONDS;
-    if (newMode === 'track') startSync(GET_READY_SECONDS, length - LAST_CHIME_SECONDS, () => {
+    if (newMode === 'track') startSync(pattern, GET_READY_SECONDS, sessionSeconds - LAST_CHIME_SECONDS, () => {
       // Only starts again if a whole breath still fits, so the session always ends
-      const left = length - (performance.now() - now) / 1000 + GET_READY_SECONDS;
-      const seconds = sounds.chime(left > BREATH_SECONDS + REST_SECONDS + 0.1);
+      const left = sessionSeconds - (performance.now() - now) / 1000 + GET_READY_SECONDS;
+      const seconds = sounds.chime(left > pattern.seconds + REST_SECONDS + 0.1);
       if (seconds === null) return null;
       setTiming(last => ({ ...last, breathingAt: performance.now() + seconds * 1000 }));
       setIsResting(true);
       return seconds;
     });
     else clearReport();
-    setIsChoosing(false);
     setIsReady(false);
     setMode(newMode);
   };
@@ -108,6 +140,12 @@ const BreathingGuide: React.FC = () => {
     stopRef.current = stop;
   });
 
+  // The menu can open below the bottom of a phone, with Done out of view
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (isChoosing) menuRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [isChoosing]);
+
   // The result sits below the circle, out of view on a phone
   const resultRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -117,15 +155,27 @@ const BreathingGuide: React.FC = () => {
   // Finish by itself, at the end of a whole breath out
   useEffect(() => {
     if (!isOn) return;
-    const planned = timing.startedAt + (GET_READY_SECONDS + breathsIn(minutes) * BREATH_SECONDS) * 1000;
+    const planned = timing.startedAt + (GET_READY_SECONDS + sessionSeconds) * 1000;
     // Whole breaths from the latest start, as near the chosen time as they fit
-    const left = Math.max(1, Math.round((planned - timing.breathingAt) / (BREATH_SECONDS * 1000)));
+    const left = Math.max(1, Math.round((planned - timing.breathingAt) / (pattern.seconds * 1000)));
     const timer = window.setTimeout(() => {
       stopRef.current();
       navigator.vibrate?.([400, 200, 400, 200, 400]);
-    }, timing.breathingAt + left * BREATH_SECONDS * 1000 - performance.now());
+    }, timing.breathingAt + left * pattern.seconds * 1000 - performance.now());
     return () => clearTimeout(timer);
-  }, [isOn, minutes, timing]);
+  }, [isOn, sessionSeconds, pattern, timing]);
+
+  const choosePattern = (id: PatternId) => {
+    setPatternId(id);
+    setPace(loadPace(id));
+    save(PATTERN_STORAGE_KEY, id);
+  };
+
+  const changePace = (by: number) => {
+    const next = Math.min(kind.max, Math.max(kind.min, pace + by));
+    setPace(next);
+    save(PACE_STORAGE_KEY + patternId, String(next));
+  };
 
   const chooseSound = (id: BreathSound) => {
     stop();
@@ -172,25 +222,51 @@ const BreathingGuide: React.FC = () => {
 
   return (
     <section className="w-full max-w-4xl px-4 pb-10">
+      <style>{patternStyles(pattern)}</style>
       <div className="relative mb-4 flex items-center justify-between">
         <h2 className="text-2xl font-bold">Breathing</h2>
         <button
           type="button"
           aria-expanded={isChoosing}
           onClick={() => setIsChoosing(!isChoosing)}
-          disabled={isOn}
+          disabled={isOn || isAsking}
           className="flex items-center gap-2 rounded-xl bg-gray-900 px-4 py-3 text-sm font-semibold text-gray-300 ring-1 ring-gray-800 disabled:opacity-30"
         >
-          {SOUNDS.find(({ id }) => id === sound)?.label} · {minutes} min
+          {kind.label} · {minutes} min
           <svg viewBox="0 0 12 8" className={`h-2 w-3 ${isChoosing ? 'rotate-180' : ''}`} aria-hidden="true">
             <path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
         {isChoosing && (
           <>
-            <div className="fixed inset-0 z-10" onClick={() => setIsChoosing(false)} />
-            <div className="absolute right-0 top-full z-20 mt-2 w-full max-w-sm rounded-2xl bg-gray-900 p-3 shadow-2xl ring-1 ring-gray-700">
-              <div className="flex gap-2">
+            <div className="fixed inset-0 z-10 bg-black/60" onClick={() => setIsChoosing(false)} />
+            <div ref={menuRef} className="absolute right-0 top-full z-20 mt-2 w-full max-w-sm rounded-2xl bg-gray-900 p-3 shadow-2xl ring-1 ring-gray-700">
+              <div className="grid grid-cols-2 gap-2">
+                {PATTERNS.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={patternId === id}
+                    onClick={() => choosePattern(id)}
+                    className={`rounded-xl px-3 py-3 font-semibold ring-1 ${patternId === id ? 'bg-sky-500/30 ring-sky-400' : 'bg-gray-800 ring-gray-700'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-3 flex items-center justify-between rounded-xl bg-gray-800 ring-1 ring-gray-700">
+                <button type="button" aria-label="Shorter breath" onClick={() => changePace(-PACE_STEP)} disabled={pace === kind.min} className="px-4 py-3 text-2xl font-semibold disabled:opacity-30">
+                  −
+                </button>
+                <span className="text-center font-semibold" aria-live="polite">
+                  {pattern.title}
+                  <span className="block whitespace-nowrap text-xs font-normal text-gray-400">{pattern.detail}</span>
+                </span>
+                <button type="button" aria-label="Longer breath" onClick={() => changePace(PACE_STEP)} disabled={pace === kind.max} className="px-4 py-3 text-2xl font-semibold disabled:opacity-30">
+                  +
+                </button>
+              </div>
+              <div className="mt-3 flex gap-2">
                 {SOUNDS.map(({ id, label }) => (
                   <button
                     key={id}
@@ -219,8 +295,11 @@ const BreathingGuide: React.FC = () => {
                   onChange={event => changeVoice(event.target.checked)}
                   className="h-5 w-5 flex-shrink-0 accent-sky-500"
                 />
-                <span className="[text-wrap:balance]">Voice says “in” and “out” on every breath</span>
+                <span className="[text-wrap:balance]">{pattern.hasHold ? 'Voice says “in”, “hold” and “out” on every breath' : 'Voice says “in” and “out” on every breath'}</span>
               </label>
+              <button type="button" onClick={() => setIsChoosing(false)} className="mt-3 w-full rounded-xl bg-sky-600 px-3 py-3 font-semibold active:bg-sky-700">
+                Done
+              </button>
             </div>
           </>
         )}
@@ -231,7 +310,8 @@ const BreathingGuide: React.FC = () => {
           {!isOn && (
             <button
               type="button"
-              onClick={() => start('track')}
+              onClick={() => start(pattern.hasHold ? 'breathe' : 'track')}
+              disabled={isAsking}
               className="absolute inset-0 m-auto h-32 w-32 rounded-full text-xl font-semibold focus:outline-none focus-visible:ring-4 focus-visible:ring-green-400"
             >
               Start
@@ -249,14 +329,15 @@ const BreathingGuide: React.FC = () => {
           {isOn && isReady && isResting && <span className="relative text-lg font-semibold">Get ready</span>}
           {isBreathing && (
             <>
-              <span className="breathe-in absolute text-lg font-semibold">Breathe in</span>
-              <span className="breathe-out absolute text-lg font-semibold">Breathe out</span>
+              {pattern.parts.map(({ name }, i) => (
+                <span key={i} className={`breathe-word-${i} absolute text-lg font-semibold`}>{name}</span>
+              ))}
             </>
           )}
         </div>
-        {mode !== 'breathe' && (
-          <p className="text-center text-sm text-gray-300">
-            {mode === 'track' && sensor === 'blocked'
+        {(mode !== 'breathe' || pattern.hasHold) && (
+          <p className="flex min-h-10 flex-col justify-center text-center text-sm text-gray-300">
+            {pattern.hasHold ? 'No chimes with this pattern.' : mode === 'track' && sensor === 'blocked'
               ? 'This browser blocks movement, so it can’t chime when you drift.'
               : <>Lay the phone flat on your stomach.<br />It chimes if you drift.</>}
           </p>
@@ -264,7 +345,8 @@ const BreathingGuide: React.FC = () => {
         <button
           type="button"
           onClick={isOn ? stop : () => start('breathe')}
-          className="w-full rounded-xl bg-gray-800 px-3 py-4 font-semibold ring-1 ring-gray-700 active:bg-gray-700"
+          disabled={isAsking}
+          className={`w-full rounded-xl bg-gray-800 px-3 py-4 font-semibold ring-1 ring-gray-700 active:bg-gray-700 ${!isOn && pattern.hasHold ? 'invisible' : ''}`}
         >
           {isOn ? 'Stop' : 'Just breathe, no chimes'}
         </button>
@@ -272,7 +354,7 @@ const BreathingGuide: React.FC = () => {
       {report && !isOn && (
         <div ref={resultRef} className="mt-4 rounded-2xl bg-gray-900 p-4 ring-1 ring-gray-800">
           {report.inSyncPercent === null ? (
-            <p className="font-semibold">That was too short to measure. Lie still with the phone for at least 20 seconds.</p>
+            <p className="font-semibold">That was too short to measure. Lie still with the phone for at least {Math.max(20, Math.ceil((2 * pattern.seconds) / 5) * 5)} seconds.</p>
           ) : (
             <>
               <p className="font-semibold">In time with the circle: {report.inSyncPercent}%</p>

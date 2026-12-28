@@ -17,12 +17,13 @@ const Wave: React.FC<WaveProps> = ({ session, from, to, height, strokeWidth, sho
   const x = (seconds: number) => (((seconds - from) / (to - from)) * WIDTH).toFixed(1);
   const y = (value: number) => (height / 2 - (value / 1.15) * (height / 2 - strokeWidth)).toFixed(1);
 
-  const first = Math.round(from * POINTS_PER_SECOND);
-  const last = Math.min(session.line.length - 1, Math.round(to * POINTS_PER_SECOND));
+  const first = Math.round((from / session.stretch) * POINTS_PER_SECOND);
+  const last = Math.min(session.line.length - 1, Math.round((to / session.stretch) * POINTS_PER_SECOND));
   const parts: { drifted: boolean; points: string[] }[] = [];
   const circle: string[] = [];
   for (let i = first; i <= last; i++) {
-    const seconds = i / POINTS_PER_SECOND;
+    const circleSeconds = i / POINTS_PER_SECOND;
+    const seconds = circleSeconds * session.stretch;
     const point = `${x(seconds)},${y(session.line[i])}`;
     let part = parts[parts.length - 1];
     if (!part || part.drifted !== session.drifted[i]) {
@@ -31,7 +32,7 @@ const Wave: React.FC<WaveProps> = ({ session, from, to, height, strokeWidth, sho
       parts.push(part);
     }
     part.points.push(point);
-    circle.push(`${x(seconds)},${y(circleAt(seconds, session.resets))}`);
+    circle.push(`${x(seconds)},${y(circleAt(circleSeconds, session.resets))}`);
   }
 
   return (
@@ -45,7 +46,7 @@ const Wave: React.FC<WaveProps> = ({ session, from, to, height, strokeWidth, sho
 };
 
 const BreathResult: React.FC<{ session: BreathSession }> = ({ session }) => {
-  const minutes = Math.max(1, Math.ceil(session.seconds / 60 - 0.1)); // Ignore a last few seconds
+  const minutes = Math.max(1, Math.ceil((session.seconds * session.stretch) / 60 - 0.1)); // Ignore a last few seconds
   const minutesPerRow = Math.ceil(minutes / MAX_ROWS);
   const rows = Array.from({ length: Math.ceil(minutes / minutesPerRow) }, (_, i) => {
     const firstMinute = i * minutesPerRow + 1;

@@ -7,7 +7,8 @@ export interface Check {
 }
 
 export interface BreathSession {
-  seconds: number;
+  seconds: number; // As if every breath took 11 seconds, like every time in here
+  stretch: number; // Real seconds for each of those
   line: number[]; // Rise and fall, POINTS_PER_SECOND a second. A usual breath runs from -1 to 1
   drifted: boolean[]; // For each point of the line
   shallowBreaths: number; // Breaths in well short of the usual depth
@@ -50,13 +51,13 @@ const movingAverage = (values: number[], seconds: number): number[] => {
 };
 
 /** The share of the graph not marked as drifted, up to a time and leaving out the rests after chimes. */
-export const measureInTime = ({ drifted, resets }: BreathSession, until: number): { percent: number; seconds: number } | null => {
+export const measureInTime = ({ drifted, resets, stretch }: BreathSession, until: number): { percent: number; seconds: number } | null => {
   const judged = drifted.filter((_, i) => {
     const time = i / POINTS_PER_SECOND;
     return time <= until && !resets.some(r => time >= r.at && time < r.from);
   });
   if (judged.length === 0) return null;
-  return { percent: Math.round((100 * judged.filter(d => !d).length) / judged.length), seconds: judged.length / POINTS_PER_SECOND };
+  return { percent: Math.round((100 * judged.filter(d => !d).length) / judged.length), seconds: (judged.length / POINTS_PER_SECOND) * stretch };
 };
 
 /** Counts breaths in that were cut short, beside this person's own usual depth. */
@@ -104,7 +105,7 @@ const guessRise = (b: number[], g: number[], resets: Reset[]): Rise => {
 };
 
 /** Turns the phone's tilt over a whole session into one line to draw. */
-export const buildSession = (samples: TiltSample[], checks: Check[], resets: Reset[] = []): BreathSession | null => {
+export const buildSession = (samples: TiltSample[], checks: Check[], resets: Reset[] = [], stretch = 1): BreathSession | null => {
   const learned = checks.filter(c => c.rise);
   if (samples.length < 2 || checks.length === 0) return null;
 
@@ -153,5 +154,5 @@ export const buildSession = (samples: TiltSample[], checks: Check[], resets: Res
   const sizes = (inTime.length > BREATH_SECONDS * POINTS_PER_SECOND ? inTime : line).map(Math.abs).sort((x, y) => x - y);
   // Lying still must look flat, not like magnified jitter
   const usual = Math.max(MIN_USUAL_DEGREES, sizes[Math.floor(sizes.length * 0.85)] ?? 0);
-  return { seconds, line: line.map(v => Math.max(-HIGHEST, Math.min(HIGHEST, v / usual))), drifted, shallowBreaths: countShallow(line, drifted, resets), resets };
+  return { seconds, stretch, line: line.map(v => Math.max(-HIGHEST, Math.min(HIGHEST, v / usual))), drifted, shallowBreaths: countShallow(line, drifted, resets), resets };
 };
